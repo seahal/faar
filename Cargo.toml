@@ -1,0 +1,23 @@
+[package]
+name = "faar"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+strip = true
+codegen-units = 1
+lto = true
+
+[[bin]]
+name = "faar-http"
+path = "src/bin/faar-http.rs"
+
+[[bin]]
+name = "faar-lambda"
+path = "src/bin/faar-lambda.rs"

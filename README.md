@@ -1,187 +1,122 @@
-# 🧩 Minimal Rack Application Server (Serverless-Oriented)
+# faar
 
-A minimal, single-concurrency Rack application server designed for running Rails and other Rack apps in serverless and constrained environments.
+`faar` is a minimal, single-concurrency Rack application server for serverless-style execution.
 
----
+It is built around three explicit layers:
 
-## ✨ Overview
+`platform adapter -> core runtime -> Ruby Rack bridge`
 
-This project provides a **Rack-compatible application server** optimized for:
+The goal is predictable request isolation, low memory overhead, and standard Rack compatibility for apps such as Rails.
 
-- low memory usage
-- deterministic request execution
-- single-concurrency isolation
-- fast startup environments (e.g. serverless)
+## What it does
 
-Unlike Puma, this runtime is designed around **short-lived, isolated request execution** rather than long-running multi-threaded processes.
+- Executes one request at a time
+- Loads a Rack app from `config.ru`
+- Converts requests into Rack env hashes
+- Cleans up request state after every request
+- Supports a local HTTP adapter and an AWS Lambda-style custom runtime adapter
 
----
+## Repository layout
 
-## 🎯 Goals
+- `src/` - Rust core runtime and adapter binaries
+- `lib/` - Ruby gem entrypoints and Rack bridge
+- `exe/` - gem executables for launching the server
+- `faar.gemspec` - gem metadata for publishing
 
-- **Rack compatibility first**
-  - Any Rack app should run (including Rails)
+## Architecture
 
-- **Rails compatibility**
-  - `config.ru` → `run Rails.application` must work
+### Core runtime
 
-- **Single-concurrency execution**
-  - One request per worker
-  - No shared mutable state across requests
+The Rust runtime owns:
 
-- **Low memory footprint**
-  - Minimal runtime overhead
-  - No unnecessary thread pools or queues
+- worker lifecycle
+- request dispatch
+- timeout handling
+- single-concurrency enforcement
 
-- **Deterministic lifecycle**
-  - Each request starts clean
-  - Each request ends with explicit cleanup
+### Ruby Rack bridge
 
-- **Portable runtime design**
-  - Thin platform adapters (Lambda, HTTP, etc.)
-  - Core logic is platform-independent
+The Ruby bridge owns:
 
----
+- `RequestEnvelope -> Rack env`
+- `app.call(env)`
+- response collection
+- strict cleanup after each request
 
-## 🚫 Non-Goals
+Cleanup includes:
 
-- Not a web framework (no routing DSL)
-- Not a replacement for Rails
-- Not optimized for maximum throughput
-- Not designed for long-lived connections (WebSocket, SSE-heavy workloads)
-
----
-
-## 🧠 Architecture
-
-
-Platform Adapter (Lambda / HTTP / etc.)
-↓
-Rack Runtime (this project)
-↓
-Rack Application (Rails, Sinatra, etc.)
-
-
----
-
-## 🔁 Request Lifecycle
-
-
-receive request
-↓
-build Rack env
-↓
-app.call(env)
-↓
-write response
-↓
-cleanup (critical)
-↓
-ready for next request
-
-
----
-
-## 🧹 Cleanup Guarantees
-
-Each request must leave **no residual state**.
-
-Typical cleanup includes:
-
-- `Current.reset`
-- `I18n.locale` reset
-- `Time.zone` reset
+- `Current.reset` when defined
+- `I18n.locale` restore
+- `Time.zone` restore
 - ActiveRecord connection cleanup
-- Thread-local storage reset
-- closing response body
+- thread-local cleanup
+- response body closing
 
-This ensures **isolation between requests**, even in reused environments.
+### Platform adapters
 
----
+Adapters translate host-specific input into a normalized envelope and hand it to the core runtime.
 
-## ⚙️ Execution Model
+- `faar-http` for local HTTP use
+- `faar-lambda` for Lambda custom runtime execution
 
-| Feature | This Runtime | Puma |
-|--------|-------------|------|
-| Concurrency | Single | Multi-thread |
-| Lifecycle | Per-request | Long-lived |
-| State | Reset every request | Shared |
-| Isolation | Strong | Weak |
-| Memory predictability | High | Medium |
+## Build
 
----
+```bash
+cargo build --release
+```
 
-## 🚀 Rails Usage
+## Run locally
 
-Standard Rack entrypoint:
+Set `FAAR_CONFIG_RU` to the Rack entrypoint and start the HTTP adapter:
+
+```bash
+FAAR_CONFIG_RU=config.ru cargo run --bin faar-http
+```
+
+The server listens on `127.0.0.1:3000` by default.
+
+## Example `config.ru`
 
 ```ruby
-# config.ru
+run lambda { |_env| [200, { "content-type" => "text/plain" }, ["hello from rack"]] }
+```
+
+Rails apps should use the standard Rack boot path:
+
+```ruby
+require_relative "config/environment"
 run Rails.application
+```
 
-No special adapter required.
+## AWS Lambda
 
-📦 Deployment Model
+The repository includes a `bootstrap` entrypoint that launches the Lambda adapter binary:
 
-Designed for:
+```bash
+./bootstrap
+```
 
-Serverless platforms (AWS Lambda)
-Container-based runtimes (Cloud Run)
-Constrained environments
+Package the compiled release binary with the bootstrap script in your Lambda artifact.
 
-Typical artifact:
+## Publishing as a Ruby gem
 
-/
-├─ bootstrap
-├─ runtime
-├─ vendor/bundle
-├─ app
-└─ config.ru
-🔌 Platform Portability
+To publish this project as a gem, you need:
 
-The runtime is designed with a thin adapter layer:
+- a `.gemspec` with name, version, summary, homepage, license, authors, and `require_paths`
+- code under `lib/` so `require "faar"` works
+- executable wrappers under `exe/` if you want `bundle exec faar-http`
+- a version constant in `lib/faar/version.rb`
+- a release strategy for the Rust binaries, either prebuilt artifacts or a build step during install
+- CI that runs `gem build` and your verification tests
 
-Core Runtime (shared)
-  + Adapter (per platform)
+Rails apps can then depend on the gem in the normal way and keep the standard `config.ru` boot path:
 
-This allows:
+```ruby
+run Rails.application
+```
 
-AWS Lambda (custom runtime)
-Cloud Run (HTTP server)
-Azure Functions (custom handler)
+## Notes
 
-without changing the Rack execution model.
-
-💡 Design Philosophy
-
-Keep the runtime small.
-Keep execution isolated.
-Keep behavior predictable.
-
-📌 When to Use This
-
-Use this runtime if you want:
-
-Rails on serverless
-predictable memory usage
-isolation over throughput
-minimal runtime overhead
-⚠️ When Not to Use
-
-Avoid if you need:
-
-WebSocket-heavy workloads
-long-lived streaming connections
-ultra-high throughput via multithreading
-in-memory shared state
-🧭 Positioning
-
-This project belongs to the same category as Rack application servers such as Puma and Unicorn, but differs in execution model:
-
-A serverless-oriented Rack application server.
-
-🔮 Future Direction
-improved Rails boot optimization
-memory tuning profiles
-platform adapters (Lambda / HTTP / others)
-optional worker recycling strategies
+- This project is intentionally not a framework.
+- It does not implement WebSockets or multi-threaded request processing.
+- The focus is isolation and determinism over throughput.

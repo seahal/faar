@@ -1,0 +1,6 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require_relative "../lib/faar"
+
+exec(Faar::Paths.http_binary, *ARGV)
